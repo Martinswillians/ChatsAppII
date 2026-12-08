@@ -4067,7 +4067,7 @@ window.onComposerKey=(e)=>{
     if(e.key==='Escape'){hideMentionPop();return;}
   }
   if(e.key==='Enter'&&!e.isComposing){
-    const toque=matchMedia('(pointer:coarse)').matches;
+    const ua=navigator.userAgent||'', toque=/Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1)||matchMedia('(pointer:coarse)').matches;
     if(toque||e.shiftKey||e.ctrlKey&&false)return; // celular: Enter quebra linha (envia no botão); PC: Shift+Enter quebra linha
     e.preventDefault(); sendMsg();
   }
