@@ -95,6 +95,15 @@
         ".read": "auth != null && ($chatId.beginsWith(auth.uid + '_') || $chatId.endsWith('_' + auth.uid) || ($chatId.beginsWith('group_') && root.child('groups').child($chatId.replace('group_', '')).child('members').child(auth.uid).exists()))",
         ".write": "auth != null && ($chatId.beginsWith(auth.uid + '_') || $chatId.endsWith('_' + auth.uid) || ($chatId.beginsWith('group_') && root.child('groups').child($chatId.replace('group_', '')).child('members').child(auth.uid).exists()))"
       }
+    },
+    "pending_invites": {
+      "$ekey": {
+        ".read": "auth != null",
+        ".write": "auth != null && root.child('email_index').child($ekey).val() == auth.uid",
+        "$inviter": {
+          ".write": "auth != null && auth.uid == $inviter"
+        }
+      }
     }
   }
 }

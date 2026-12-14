@@ -737,7 +737,32 @@ video { display:block; max-width:100%; max-height:100%; }
     <p style="font-size:13px;color:var(--text2)">Digite o e-mail do familiar cadastrado no ChatsApp</p>
     <input class="inp" id="add-email" type="email" placeholder="email@exemplo.com">
     <div class="err" id="add-err" style="text-align:left"></div>
+    <div id="add-invite" style="display:none;margin:4px 0 10px">
+      <p style="font-size:13px;color:var(--text2);margin:0 0 8px">Essa pessoa ainda não tem o ChatsApp. Envie um convite: quando ela criar a conta com este e-mail, vocês já ficam conectados.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="inst-btn" onclick="inviteEmail()">✉️ Convidar por e-mail</button>
+        <button class="inst-btn ghost" onclick="inviteEmailZap()">WhatsApp</button>
+      </div>
+    </div>
     <button class="btn-primary" onclick="addContact()">Adicionar</button>
+    <button class="inst-btn ghost" style="width:100%;margin-top:10px" onclick="openAgenda()">📇 Buscar na minha agenda</button>
+  </div>
+</div>
+
+<!-- MODAL AGENDA -->
+<div class="modal-ov" id="agenda-modal">
+  <div class="modal" style="max-height:88vh;overflow-y:auto">
+    <button class="modal-x" onclick="closeAgenda()">✕</button>
+    <h3>📇 Quem da minha agenda tem ChatsApp?</h3>
+    <p style="font-size:13px;color:var(--text2);margin:0 0 10px">Escolha contatos da agenda, importe um arquivo de contatos (.vcf ou .csv) ou cole e-mails. O app confere quem já tem ChatsApp. Nada da sua agenda é guardado.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <button class="inst-btn" id="ag-pick" onclick="pickAgenda()" style="display:none">Escolher da agenda</button>
+      <button class="inst-btn ghost" onclick="document.getElementById('ag-file').click()">Importar arquivo</button>
+    </div>
+    <input type="file" id="ag-file" accept=".vcf,.csv,.txt,text/vcard,text/csv,text/plain" style="display:none" onchange="importAgendaFile(this)">
+    <textarea class="inp" id="ag-text" rows="3" placeholder="Ou cole aqui os e-mails (um por linha ou separados por vírgula)" style="resize:vertical"></textarea>
+    <button class="btn-primary" style="margin-top:8px" onclick="checkAgenda()">Verificar</button>
+    <div id="ag-res" style="margin-top:12px"></div>
   </div>
 </div>
 
@@ -2091,6 +2116,18 @@ window.doRegister=async()=>{
     // índice por email
     const ekey=email.toLowerCase().replace(/\./g,',');
     await set(ref(fbDb,`email_index/${ekey}`),cred.user.uid);
+    // convites pendentes: quem convidou este e-mail já fica conectado
+    try{
+      const ps=await get(ref(fbDb,`pending_invites/${ekey}`));
+      if(ps.exists()){
+        for(const inv of Object.keys(ps.val())){
+          if(inv===cred.user.uid)continue;
+          await set(ref(fbDb,`users/${cred.user.uid}/contacts/${inv}`),true);
+          await set(ref(fbDb,`contact_requests/${inv}/${cred.user.uid}`),{name,emoji:userData.emoji,color:userData.color,photoData:userData.photoData||null,email,ts:Date.now()});
+        }
+        await remove(ref(fbDb,`pending_invites/${ekey}`));
+      }
+    }catch(_){}
   }catch(e){
     const msgs={'auth/email-already-in-use':'E-mail já cadastrado','auth/weak-password':'Senha muito fraca'};
     err.textContent=msgs[e.code]||e.message;
@@ -2837,14 +2874,14 @@ window.filterContacts=()=>renderSidebarList();
 window.openAddContact=()=>{
   document.getElementById('add-modal').classList.add('on');
   document.getElementById('add-email').value='';
-  document.getElementById('add-err').textContent='';
+  document.getElementById('add-err').textContent=''; $('add-invite').style.display='none';
 };
 window.closeAddContact=()=>document.getElementById('add-modal').classList.remove('on');
 
 window.addContact=async()=>{
   const email=document.getElementById('add-email').value.trim().toLowerCase();
   const err=document.getElementById('add-err');
-  err.style.color='#FF4444'; err.textContent='';
+  err.style.color='#FF4444'; err.textContent=''; $('add-invite').style.display='none';
   if(!email){err.textContent='Digite um e-mail';return;}
   if(email===currentUser.email){err.textContent='Não pode adicionar a si mesmo';return;}
   err.style.color='#8696A0'; err.textContent='🔍 Buscando...';
@@ -2853,7 +2890,8 @@ window.addContact=async()=>{
     const idxSnap=await get(ref(fbDb,`email_index/${ekey}`));
     if(!idxSnap.exists()){
       err.style.color='#FF4444';
-      err.textContent='❌ Usuário não encontrado. Verifique o e-mail ou peça para a pessoa se cadastrar.';
+      err.textContent='❌ Esse e-mail ainda não tem ChatsApp.';
+      if(EMAIL_RE.test(email)){ lastInviteEmail=email; $('add-invite').style.display=''; }
       return;
     }
     const foundId=idxSnap.val();
@@ -2878,6 +2916,129 @@ window.addContact=async()=>{
       ?' ⚠️ Permissão negada. Atualize as Regras do Firebase (veja README).'
       :'❌ '+e.message;
   }
+};
+
+
+// ---- Convidar por e-mail / agenda ----
+const EMAIL_RE=/^[^\s@\/#$\[\]]+@[^\s@\/#$\[\]]+\.[^\s@\/#$\[\]]+$/;
+const ekeyOf=(e)=>e.toLowerCase().trim().replace(/\./g,',');
+function msgConviteEmail(){
+  const url=siteUrl();
+  return {subject:'Convite para o ChatsApp Família',
+    body:`Oi! Estou usando o ChatsApp Família, nosso app de mensagens, fotos, áudios e chamadas de vídeo só para a família, com privacidade.\n\nPara conversar comigo:\n1) Abra o link: ${url}\n2) Crie sua conta usando ESTE e-mail.\n3) Instale o app na tela inicial (a tela "Instalar o app" mostra o passo a passo).\n\nTe espero lá! ${currentUser?.displayName||''}`};
+}
+async function savePendingInvite(email){
+  try{ await set(ref(fbDb,`pending_invites/${ekeyOf(email)}/${currentUser.uid}`),{name:currentUser.displayName||'',ts:Date.now()}); }catch(e){}
+}
+let lastInviteEmail='';
+window.inviteEmail=()=>{
+  const e=lastInviteEmail; if(!e)return;
+  savePendingInvite(e);
+  const m=msgConviteEmail();
+  location.href=`mailto:${encodeURIComponent(e)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+};
+window.inviteEmailZap=()=>{
+  if(!lastInviteEmail)return; savePendingInvite(lastInviteEmail);
+  window.open('https://wa.me/?text='+encodeURIComponent(msgConvite(siteUrl())+'\n\nCrie a conta com o e-mail '+lastInviteEmail),'_blank','noopener');
+};
+async function linkContact(foundId,fu){
+  await set(ref(fbDb,`users/${currentUser.uid}/contacts/${foundId}`),true);
+  await set(ref(fbDb,`contact_requests/${foundId}/${currentUser.uid}`),{
+    name:currentUser.displayName, emoji:currentUser.emoji, color:currentUser.color, photoData:currentUser.photoData||null,
+    email:currentUser.email, ts:Date.now()});
+}
+// ---- Agenda ----
+window.openAgenda=()=>{
+  closeAddContact();
+  $('ag-res').innerHTML=''; $('ag-text').value='';
+  $('ag-pick').style.display=(navigator.contacts&&navigator.contacts.select)?'':'none';
+  $('agenda-modal').classList.add('on');
+};
+window.closeAgenda=()=>$('agenda-modal').classList.remove('on');
+function addAgendaText(t){ const a=$('ag-text'); a.value=(a.value?a.value+'\n':'')+t; }
+window.pickAgenda=async()=>{
+  try{
+    const r=await navigator.contacts.select(['name','email'],{multiple:true});
+    addAgendaText(r.map(c=>(c.email||[]).map(e=>(c.name&&c.name[0]?c.name[0].replace(/[,;<>]/g,' ')+' <'+e+'>':e)).join('\n')).filter(Boolean).join('\n'));
+    checkAgenda();
+  }catch(e){}
+};
+window.importAgendaFile=async(inp)=>{
+  const f=inp.files&&inp.files[0]; if(!f)return;
+  try{ addAgendaText(await f.text()); checkAgenda(); }catch(e){ showNotif({emoji:'⚠️',color:'#EF4444'},'Agenda','Não consegui ler o arquivo.'); }
+  inp.value='';
+};
+function parseAgenda(text){
+  const out=new Map(); // email -> nome
+  const add=(e,n)=>{ e=e.toLowerCase().trim(); if(EMAIL_RE.test(e)&&!out.has(e))out.set(e,(n||'').trim()); };
+  String(text).split(/BEGIN:VCARD/i).forEach((blk,i,arr)=>{
+    if(arr.length>1&&i===0)return;
+    const fn=(blk.match(/^FN[^:]*:(.*)$/im)||[])[1]||'';
+    const m=blk.match(/^[^\n:]*EMAIL[^:]*:(.*)$/gim)||[];
+    if(arr.length>1) m.forEach(l=>add(l.split(':').slice(1).join(':'),fn));
+    else{
+      String(blk).split(/\r?\n|[,;](?=\s*[^,;]*@)/).forEach(line=>{
+        const em=line.match(/[^\s,;<>"']+@[^\s,;<>"']+\.[^\s,;<>"']+/g)||[];
+        const nm=(line.match(/^\s*"?([^<",;@]+?)"?\s*</)||[])[1]||'';
+        em.forEach(e=>add(e,nm));
+      });
+    }
+  });
+  return out;
+}
+let agendaFound=[], agendaMissing=[];
+window.checkAgenda=async()=>{
+  const res=$('ag-res');
+  const list=[...parseAgenda($('ag-text').value)].filter(([e])=>e!==(currentUser.email||'').toLowerCase()).slice(0,300);
+  if(!list.length){ res.innerHTML='<p style="font-size:13px;color:#FFA500">Nenhum e-mail válido encontrado.</p>'; return; }
+  res.innerHTML='<p style="font-size:13px;color:var(--text2)">🔍 Conferindo '+list.length+' e-mail(s)...</p>';
+  agendaFound=[]; agendaMissing=[];
+  try{
+    for(let i=0;i<list.length;i+=10){
+      await Promise.all(list.slice(i,i+10).map(async([email,nome])=>{
+        const sn=await get(ref(fbDb,`email_index/${ekeyOf(email)}`));
+        if(sn.exists()){
+          const uid=sn.val(); if(uid===currentUser.uid)return;
+          let u={}; try{ const us=await get(ref(fbDb,`users/${uid}`)); if(us.exists())u=us.val(); }catch(e){}
+          agendaFound.push({email,uid,nome:u.name||nome||email,u,ja:!!(contacts&&contacts[uid])});
+        } else agendaMissing.push({email,nome});
+      }));
+    }
+    renderAgenda();
+  }catch(e){ res.innerHTML='<p style="font-size:13px;color:#FF4444">❌ '+esc(e.message||'Erro ao verificar')+'</p>'; }
+};
+function renderAgenda(){
+  const novos=agendaFound.filter(x=>!x.ja), ja=agendaFound.filter(x=>x.ja);
+  const row=(l,r)=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)"><div style="min-width:0"><div style="font-size:14px">${l[0]}</div><div style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis">${l[1]}</div></div>${r}</div>`;
+  let h=`<h4 style="margin:6px 0">✅ Já têm ChatsApp (${novos.length})</h4>`;
+  if(novos.length){
+    h+=`<button class="inst-btn" style="margin-bottom:6px" onclick="addAllAgenda()">Adicionar todos</button>`;
+    h+=novos.map(x=>row([esc(x.nome),esc(x.email)],`<button class="inst-btn" onclick="addAgendaOne('${safeId(x.uid)}')">Adicionar</button>`)).join('');
+  } else h+='<p style="font-size:13px;color:var(--text2);margin:0">Ninguém novo por aqui.</p>';
+  if(ja.length) h+=`<p style="font-size:12px;color:var(--text2)">${ja.length} já estão nos seus contatos.</p>`;
+  h+=`<h4 style="margin:14px 0 6px">✉️ Ainda não têm (${agendaMissing.length})</h4>`;
+  if(agendaMissing.length){
+    h+=`<button class="inst-btn" style="margin-bottom:6px" onclick="inviteAllAgenda()">Convidar todos por e-mail</button>`;
+    h+=agendaMissing.map((x,ix)=>row([esc(x.nome||x.email),esc(x.email)],`<button class="inst-btn ghost" onclick="inviteAgendaOne(${ix})">Convidar</button>`)).join('');
+  } else h+='<p style="font-size:13px;color:var(--text2);margin:0">Todos já têm ChatsApp 🎉</p>';
+  $('ag-res').innerHTML=h;
+}
+window.addAgendaOne=async(uid)=>{
+  const x=agendaFound.find(a=>a.uid===uid); if(!x)return;
+  try{ await linkContact(uid,x.u); x.ja=true; showNotif(x.u,`${x.nome} adicionado! ✅`,''); renderAgenda(); }
+  catch(e){ showNotif({emoji:'⚠️',color:'#EF4444'},'Erro','Não foi possível adicionar.'); }
+};
+window.addAllAgenda=async()=>{
+  for(const x of agendaFound.filter(a=>!a.ja)){ try{ await linkContact(x.uid,x.u); x.ja=true; }catch(e){} }
+  renderAgenda(); showNotif({emoji:'✅',color:'#128C7E'},'Contatos adicionados','');
+};
+window.inviteAgendaOne=(ix)=>{ const x=agendaMissing[ix]; if(!x)return; lastInviteEmail=x.email; inviteEmail(); };
+window.inviteAllAgenda=()=>{
+  const lote=agendaMissing.slice(0,40); // limite prático do link de e-mail
+  lote.forEach(x=>savePendingInvite(x.email));
+  const m=msgConviteEmail();
+  location.href=`mailto:?bcc=${lote.map(x=>encodeURIComponent(x.email)).join(',')}&subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+  if(agendaMissing.length>40) showNotif({emoji:'✉️',color:'#128C7E'},'Convite enviado a 40','Repita para convidar os demais.');
 };
 
 function listenContactRequests(){
