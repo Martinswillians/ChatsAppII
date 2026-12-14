@@ -685,7 +685,7 @@ video { display:block; max-width:100%; max-height:100%; }
         <div class="inp-wrap">
           <textarea id="msg-inp" rows="1" enterkeyhint="enter" placeholder="Digite uma mensagem" onkeydown="onComposerKey(event)" oninput="onComposerInput()" autocomplete="off"></textarea>
         </div>
-        <button class="send-btn" id="send-btn" onclick="sendMsg()" style="display:none">
+        <button class="send-btn" id="send-btn" onclick="sendMsg()" onmousedown="window.__kb=document.activeElement===document.getElementById('msg-inp');event.preventDefault()" ontouchstart="window.__kb=document.activeElement===document.getElementById('msg-inp')" style="display:none">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
         </button>
         <button class="send-btn mic-btn" id="mic-btn"
@@ -4038,6 +4038,7 @@ window.sendMsg=async()=>{
   const overlayEl=document.getElementById('file-send-overlay');
   const overlayOpen=overlayEl&&overlayEl.style.display!=='none';
   const inp=document.getElementById('msg-inp');
+  if(!overlayOpen&&(window.__kb||document.activeElement===inp)){ window.__kb=false; try{inp.focus({preventScroll:true});}catch(e){} } // mantém o teclado aberto, como no WhatsApp
   const text=overlayOpen?document.getElementById('file-send-caption').value.trim():inp.value.trim();
 
   if(editingMsgId){
