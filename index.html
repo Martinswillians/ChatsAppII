@@ -685,7 +685,7 @@ video { display:block; max-width:100%; max-height:100%; }
         <div class="inp-wrap">
           <textarea id="msg-inp" rows="1" enterkeyhint="enter" placeholder="Digite uma mensagem" onkeydown="onComposerKey(event)" oninput="onComposerInput()" autocomplete="off"></textarea>
         </div>
-        <button class="send-btn" id="send-btn" onclick="sendMsg()" onmousedown="window.__kb=document.activeElement===document.getElementById('msg-inp');event.preventDefault()" ontouchstart="window.__kb=document.activeElement===document.getElementById('msg-inp')" style="display:none">
+        <button class="send-btn" id="send-btn" onclick="sendMsg()" style="display:none">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
         </button>
         <button class="send-btn mic-btn" id="mic-btn"
@@ -3371,7 +3371,7 @@ function renderMsg(msg,msgId,replaceEl){
     attachmentHTML=`<img src="${esc(safeData(msg.fileData||msg.thumb))}" class="msg-image${msg.fileData?'':' is-thumb'}" onclick="openImageViewer(this.src,'${safeId(msgId)}')" alt="${esc(msg.fileName||'imagem')}">${msg.fileData?'':`<div class="media-hint">Toque para ampliar · ${formatFileSize(msg.fileSize||0)}</div>`}`;
   }else if(hasFile){
     attachmentHTML=`
-      <a class="msg-file" ${msg.fileData?`href="${esc(safeData(msg.fileData))}" download="${esc(msg.fileName||'arquivo')}"`:`href="#" onclick="downloadMedia(event,'${safeId(msgId)}')"`}>
+      <a class="msg-file" ${msgId?`href="#" onclick="downloadMedia(event,'${safeId(msgId)}')"`:`href="${esc(safeData(msg.fileData))}" download="${esc(msg.fileName||'arquivo')}"`}>
         <div class="msg-file-icon">📄</div>
         <div>
           <div class="msg-file-name">${esc(msg.fileName||'Arquivo')}</div>
@@ -3425,13 +3425,35 @@ async function loadMediaAt(path,msg){
   mediaCache.set(path,d); return d;
 }
 function loadMedia(msgId){ return loadMediaAt(mediaPath(msgId),msgDataMap.get(msgId)); }
+function dataToBlob(d,tipo){
+  const m=String(d).match(/^data:([^;,]*)?(;base64)?,(.*)$/s);
+  if(!m)throw new Error('formato inválido');
+  const mime=tipo||m[1]||'application/octet-stream';
+  const raw=m[2]?atob(m[3]):decodeURIComponent(m[3]);
+  const u8=new Uint8Array(raw.length); for(let i=0;i<raw.length;i++)u8[i]=raw.charCodeAt(i);
+  return new Blob([u8],{type:mime});
+}
+async function saveFile(data,name,tipo){
+  const blob=dataToBlob(safeData(data),tipo), nome=name||'arquivo';
+  const file=new File([blob],nome,{type:blob.type});
+  const touch=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
+  // celular: abre a folha de compartilhar ("Salvar em Arquivos", Drive, WhatsApp...)
+  if(touch&&navigator.canShare&&navigator.canShare({files:[file]})){
+    try{ await navigator.share({files:[file],title:nome}); return; }
+    catch(e){ if(e&&e.name==='AbortError')return; }
+  }
+  const url=URL.createObjectURL(blob);
+  const l=document.createElement('a'); l.href=url; l.download=nome; l.rel='noopener'; document.body.appendChild(l); l.click(); l.remove();
+  if(touch) setTimeout(()=>{ try{ window.open(url,'_blank'); }catch(e){} },400); // último recurso (iPhone): abre o arquivo no visualizador
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 window.downloadMedia=async(e,msgId)=>{
   e.preventDefault();
   const m=msgDataMap.get(msgId); if(!m)return;
   const a=e.currentTarget; a.style.opacity='.6';
   try{
-    const data=await loadMedia(msgId);
-    const l=document.createElement('a'); l.href=safeData(data); l.download=m.fileName||'arquivo'; document.body.appendChild(l); l.click(); l.remove();
+    const data=m.fileData||await loadMedia(msgId);
+    await saveFile(data,m.fileName,m.fileType);
   }catch(err){ showNotif({emoji:'⚠️',color:'#EF4444'},'Erro','Não foi possível baixar o arquivo.'); }
   a.style.opacity='';
 };
@@ -4038,7 +4060,6 @@ window.sendMsg=async()=>{
   const overlayEl=document.getElementById('file-send-overlay');
   const overlayOpen=overlayEl&&overlayEl.style.display!=='none';
   const inp=document.getElementById('msg-inp');
-  if(!overlayOpen&&(window.__kb||document.activeElement===inp)){ window.__kb=false; try{inp.focus({preventScroll:true});}catch(e){} } // mantém o teclado aberto, como no WhatsApp
   const text=overlayOpen?document.getElementById('file-send-caption').value.trim():inp.value.trim();
 
   if(editingMsgId){
